@@ -10,16 +10,34 @@ CFbot is a CLI application for Cloudflare that helps you automate getting certif
 go get github.com/syook/cfbot
 ```
 
+## Authentication
+
+cfbot authenticates with a Cloudflare **API token** (sent as `Authorization: Bearer <token>`).
+The legacy Origin CA key (`v1.0-...`, sent as `X-Auth-User-Service-Key`) has been deprecated by Cloudflare and is no longer accepted.
+
+Create a token at **My Profile → API Tokens → Create Token** with:
+
+- Permission: **Zone → SSL and Certificates → Edit**
+- Zone resources: the zone(s) that contain the hostnames you request certificates for
+
+### Migrating an existing install
+
+The token is stored in `/etc/cfbot/cfbot.json` under the `auth` key. On servers set up with an Origin CA key, replace
+the value of `auth` with the new API token. Until then the renewal cron will fail with an error pointing at the deprecated key.
+
+Do not re-run `--init` to migrate: `--init` does not read the existing config, so `postRenew`/`onError` fall back to their
+defaults unless passed again, and the currently active certificate is not revoked.
+
 ## Example
 
 ```
-sudo cfbot --init --auth <cloudflare CA token> --hostnames "*.example.com,example.com"  --validity 7 -p <postRenewCommand (example: nginx -s reload)> -e <onErrorCommand (example: curl slack) >
+sudo cfbot --init --auth <cloudflare API token> --hostnames "*.example.com,example.com"  --validity 7 -p <postRenewCommand (example: nginx -s reload)> -e <onErrorCommand (example: curl slack) >
 ```
 
 ## A more specific example
 
 ```
-sudo cfbot --init --auth <cloudflare CA token> -p "/home/deploy/reboot-nginx-docker.sh" -e "/home/deploy/cfbot-on-error.sh" --hostnames "<comma separated hostnames>" -v 7
+sudo cfbot --init --auth <cloudflare API token> -p "/home/deploy/reboot-nginx-docker.sh" -e "/home/deploy/cfbot-on-error.sh" --hostnames "<comma separated hostnames>" -v 7
 ```
 
 ### The above command does the following.

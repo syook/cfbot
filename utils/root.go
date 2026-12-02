@@ -12,10 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	csr "github.com/cloudflare/cfssl/csr"
-	cloudflare "github.com/cloudflare/cloudflare-go"
 	"github.com/fatih/color"
 	"github.com/spf13/viper"
 	"github.com/syook/cfbot/structs"
@@ -51,8 +51,6 @@ func er(e error) {
 
 // executeOnErrorCommand is used to execute the on error command given by the user
 func executeOnErrorCommand(msg string) {
-	fmt.Print(configValues)
-	fmt.Printf("%s\n", configValues.OnError)
 	if configValues.OnError == "" {
 		return
 	}
@@ -88,12 +86,15 @@ func executePostRenewCommnd() {
 }
 
 //revokePreviousCertificate is used to revoke the certificate that was replaced right now from cloudflare
-func revokePreviousCertificate() {
-	api, err := cloudflare.NewWithUserServiceKey(configValues.AuthServiceKey)
-	Check(err)
-
-	_, err = api.RevokeOriginCertificate(configValues.PreviousCertificateID)
-	Check(err)
+func revokePreviousCertificate(certificateID string) {
+	if certificateID == "" {
+		fmt.Printf("%s No previous certificate id found in config, skipping revoke\n", warningFlag)
+		return
+	}
+	err := revokeOriginCACertificate(configValues.APIToken, certificateID)
+	if err != nil {
+		Check(fmt.Errorf("failed to revoke old certificate %s (the new certificate is installed and saved): %v", certificateID, err))
+	}
 
 	fmt.Printf("%s Revoked Old Certificates from cloudflare\n", successFlag)
 }
@@ -156,12 +157,9 @@ func generateCertificate() {
 		Check(errors.New("failed to write data to key.pem"))
 	}
 
-	newCertificate := cloudflare.OriginCACertificate{Hostnames: configValues.Hostnames, RequestType: "origin-rsa", RequestValidity: configValues.Validity, CSR: certOutBuffer.String()}
+	newCertificate := originCACertificateRequest{Hostnames: configValues.Hostnames, RequestType: "origin-rsa", RequestedValidity: configValues.Validity, CSR: certOutBuffer.String()}
 
-	api, err := cloudflare.NewWithUserServiceKey(configValues.AuthServiceKey)
-
-	Check(err)
-	responseCertificate, err := api.CreateOriginCertificate(newCertificate)
+	responseCertificate, err := createOriginCACertificate(configValues.APIToken, newCertificate)
 	Check(err)
 
 	certificateFile := filepath.Join(cfbotLiveFolderPath, "certificate.pem")
@@ -174,16 +172,16 @@ func generateCertificate() {
 	//always run the post renew command
 	executePostRenewCommnd()
 
-	//if it is an initial run save configs
+	//save the id of the certificate that is now live, so that the next renewal revokes this one
+	oldCertificateID := configValues.PreviousCertificateID
+	configValues.PreviousCertificateID = responseCertificate.ID
+	saveConfigsJSON()
+
 	if initialRun {
-		//after writing the certificate to the file, save the certificate Id in case of initial run
-		certificateID := responseCertificate.ID
-		configValues.PreviousCertificateID = certificateID
-		saveConfigsJSON()
 		addCron()
 		return
 	}
-	revokePreviousCertificate()
+	revokePreviousCertificate(oldCertificateID)
 }
 
 func checkValidityOfCertificate() bool {
@@ -280,8 +278,11 @@ func checkInitialRunAndCreateCertificate() {
 //validateFlags is used to validate all the required flags are passed in
 func validateFlags() {
 	//Checking if mandatory flags are set or not since along with viper we don't have a workaround
-	if configValues.AuthServiceKey == "" {
-		Check(errors.New("flag --auth not set"))
+	if configValues.APIToken == "" {
+		Check(errors.New("flag --auth not set, pass a cloudflare API token with Zone > SSL and Certificates > Edit permission"))
+	}
+	if strings.HasPrefix(configValues.APIToken, legacyOriginCAKeyPrefix) {
+		Check(errors.New("--auth looks like a deprecated Origin CA key (v1.0-...), cloudflare no longer accepts these; create an API token with Zone > SSL and Certificates > Edit permission and replace the \"auth\" value in /etc/cfbot/cfbot.json with it"))
 	}
 	if len(configValues.Hostnames) == 0 {
 		Check(errors.New("flag --hostnames not set"))
@@ -292,7 +293,7 @@ func validateFlags() {
 //Cfbot function is the entrypoint to the application
 func Cfbot() {
 	// fmt.Println(strings.Repeat("-", 100))
-	authServiceKey := viper.GetString("auth")
+	apiToken := viper.GetString("auth")
 	hosts := viper.GetStringSlice("hostnames")
 	postRenew := viper.GetString("postRenew")
 	onError := viper.GetString("onError")
@@ -303,7 +304,7 @@ func Cfbot() {
 		previousCertificateID := viper.GetString("previousCertificateId")
 		configValues.PreviousCertificateID = previousCertificateID
 	}
-	configValues.AuthServiceKey = authServiceKey
+	configValues.APIToken = apiToken
 	configValues.Hostnames = hosts
 	configValues.Validity = validity
 	configValues.PostRenew = postRenew

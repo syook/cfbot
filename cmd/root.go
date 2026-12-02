@@ -58,7 +58,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&initialRun, "init", false, "Initialize the service")
 	viper.BindPFlag("init", rootCmd.PersistentFlags().Lookup("init"))
 
-	rootCmd.PersistentFlags().String("auth", "", "Origin CA key to be used as auth")
+	rootCmd.PersistentFlags().String("auth", "", "Cloudflare API token with Zone > SSL and Certificates > Edit permission")
 	viper.BindPFlag("auth", rootCmd.PersistentFlags().Lookup("auth"))
 
 	rootCmd.Flags().StringP("postRenew", "p", "nginx -s reload", "Post command to be executed to reload the certificates")
