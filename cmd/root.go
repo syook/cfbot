@@ -18,7 +18,8 @@ import (
 var initialRun bool
 
 const cfbotFilePath string = "/etc/cfbot"
-const version string = "1.0.3"
+// version is overridden at release time by goreleaser via -ldflags "-X github.com/syook/cfbot/cmd.version=..."
+var version = "1.1.0"
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
